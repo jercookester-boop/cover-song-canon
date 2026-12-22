@@ -18,7 +18,7 @@ CREATE TABLE songs (
 );
 CREATE UNIQUE INDEX idx_songs_norm_pair ON songs(norm_title, norm_artist) WHERE canonical_status IN ('canon', 'provisional');
 
--- 2. Arrangements (Band 1000 + Solo 600 + Provisional Off-Canon Arrangements)
+-- 2. Arrangements (Full Band + Solo + Provisional Off-Canon Arrangements)
 CREATE TABLE arrangements (
   id                TEXT PRIMARY KEY,              -- e.g. 'band-001', 'solo-001', or UUID
   song_id           TEXT NOT NULL REFERENCES songs(id),
