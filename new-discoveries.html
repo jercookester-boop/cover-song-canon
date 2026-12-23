@@ -23,10 +23,17 @@ button:focus-visible{outline:3px solid #7ab8ff;outline-offset:2px}
 #panel{margin:12px 0 0;padding:0;list-style:none}#panel li{padding:7px 0;border-top:1px solid var(--line)}#panel b{display:inline-block;min-width:118px}#panel .Yes{color:var(--yes)}#panel .Maybe{color:var(--maybe)}#panel .No{color:var(--no)}
 #filters,#save{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}#filters button{border-radius:26px}#filters [aria-pressed=true]{background:#fff;border-color:#fff;color:#111;font-weight:700}
 #save button{flex:1 1 240px;font-weight:700}
+#sendBack{background:#14251b;border:2px solid var(--yes);border-radius:18px;padding:10px;margin:0 0 12px}#sendBack h2{font-size:17px;margin:0 0 8px}#sendBack h2 span{color:var(--soft);font-weight:400;white-space:nowrap}
+.send{display:grid;grid-template-columns:1fr 1fr;gap:8px}.send button{font-weight:700;font-size:15px;line-height:1.2;padding:6px 8px}#copyRulingsBtn{grid-column:1/-1;font-size:clamp(15px,4.3vw,18px);background:var(--yes);border-color:var(--yes);color:#06150c}
+@media(min-width:760px){.send{grid-template-columns:1.3fr 1.3fr 1fr}#copyRulingsBtn{grid-column:auto}}
+#returnStatus{margin:8px 0 0;color:var(--maybe);font-weight:600}#returnStatus:empty{margin:0}#returnStatus.ok{color:var(--yes)}
 #list{margin:0;padding:0;list-style:none}#list button{width:100%;display:grid;grid-template-columns:42px 1fr auto;gap:8px;align-items:center;text-align:left;margin-bottom:6px;min-height:60px}
 #list i{font-style:normal;color:var(--soft)}#list span{min-width:0;overflow-wrap:anywhere}#list small{display:block;color:var(--soft);font-size:15px}#list em{font-style:normal;font-size:20px}#list [aria-current=true]{border-color:var(--go)}
 </style></head><body><main>
 <h1>🚗 New songs car audition: 30-second Apple previews, best first</h1>
+<section id="sendBack" aria-labelledby="sendTitle"><h2 id="sendTitle">Send back my rankings <span id="votedCount"></span></h2>
+<div class="send"><button id="copyRulingsBtn">📋 Copy My Rankings (Paste in Chat)</button><button id="shareRulingsBtn">📤 Share / AirDrop / Save to iCloud</button><button id="topAllCsvBtn">⬇ Download My Rulings CSV</button></div>
+<p id="returnStatus" role="status"></p></section>
 <section id="now" aria-label="Now playing"><h2 id="title"></h2><p id="artist"></p><p id="album"></p><div class="badges" id="badges"></div>
 <div id="bar"><div id="fill"></div></div>
 <div class="transport"><button id="prev">⏮ Prev</button><button id="play">▶ Play</button><button id="next">Next ⏭</button></div>
@@ -65,7 +72,7 @@ function show(i){
 function setPlaying(v){isPlaying=v;$("play").textContent=v?"⏸ Pause":"▶ Play"}
 function paintVotes(){const v=mine(D[cur]);document.querySelectorAll("#votes button").forEach(b=>b.setAttribute("aria-pressed",v.includes(b.dataset.v)))}
 const mark=s=>mine(s).map(v=>({W:"💍",R:"🎸",S:"🪕",Maybe:"🤔",No:"✖"})[v]||"").join("");
-function paintFilters(){$("filters").replaceChildren(...FILTERS.map(([k,name,f])=>{const b=el("button",name+" ("+D.filter(f).length+")");b.dataset.f=k;b.setAttribute("aria-pressed",k===filter);b.onclick=()=>{filter=k;paintFilters();paintList();const q=queue();if(!isPlaying&&q.length&&!q.includes(cur)){au.removeAttribute("src");show(q[0])}say(q.length?"":"No songs left in this list.")};return b}))}
+function paintFilters(){$("votedCount").textContent="("+D.filter(s=>mine(s).length).length+" of "+D.length+" voted)";$("filters").replaceChildren(...FILTERS.map(([k,name,f])=>{const b=el("button",name+" ("+D.filter(f).length+")");b.dataset.f=k;b.setAttribute("aria-pressed",k===filter);b.onclick=()=>{filter=k;paintFilters();paintList();const q=queue();if(!isPlaying&&q.length&&!q.includes(cur)){au.removeAttribute("src");show(q[0])}say(q.length?"":"No songs left in this list.")};return b}))}
 function paintList(){$("list").replaceChildren(...queue().map(i=>{const s=D[i],l=el("li"),b=el("button"),t=el("span",s.t);b.dataset.i=i;b.setAttribute("aria-current",i===cur);t.append(el("small",s.a));b.append(el("i",s.n),t,el("em",mark(s)));b.onclick=()=>{go(i);scrollTo({top:0,behavior:"smooth"})};l.append(b);return l}))}
 
 function start(){clearTimeout(timer);const me=++run,s=D[cur];if(au.getAttribute("src")!==s.u)au.src=s.u;heard.add(cur);say("");setPlaying(true);
@@ -95,18 +102,42 @@ if("mediaSession" in navigator)for(const [k,f] of [["play",start],["pause",stop]
 document.querySelectorAll("#votes button").forEach(b=>b.onclick=()=>{const s=D[cur],cid=s.id,k=b.dataset.v;let v=mine(s);
   if(v.includes(k))v=v.filter(x=>x!==k);else if(k==="Maybe"||k==="No")v=[k];else v=[...v.filter(x=>x!=="Maybe"&&x!=="No"),k];
   if(v.length)votes[cid]=v;else delete votes[cid];
-  touched.add(cid);saveVotes();paintVotes();paintFilters();paintList()});          // the song stays up top, still playing, while its card leaves the Unvoted list
+  touched.add(cid);staleReturn();saveVotes();paintVotes();paintFilters();paintList()});          // the song stays up top, still playing, while its card leaves the Unvoted list
 /* Another tab ruled: take its rulings, never over one made here, and never an empty or broken store. */
 addEventListener("storage",e=>{if(e.key!==KEY||!e.newValue)return;let v;try{v=readVotes(e.newValue)}catch(x){return}
   for(const id of new Set([...Object.keys(votes),...Object.keys(v)]))if(!touched.has(id)){if(v[id])votes[id]=v[id];else delete votes[id]}
   paintVotes();paintFilters();paintList()});
 
 const q=x=>/[",\r\n]/.test(x=String(x))?'"'+x.replace(/"/g,'""')+'"':x;
-function save(name,rows){const a=el("a");a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(",")+"\r\n").join("")],{type:"text/csv;charset=utf-8"}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),20000)}
+const csvText=rows=>rows.map(r=>r.map(q).join(",")+"\r\n").join("");
+function save(name,rows){const a=el("a");a.href=URL.createObjectURL(new Blob([csvText(rows)],{type:"text/csv;charset=utf-8"}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),20000)}
 const HEAD=["title","artist"],pairs=f=>D.filter(f).map(s=>[s.t,s.a]),yes=s=>mine(s).some(v=>v!=="Maybe"&&v!=="No");
 $("dlMine").onclick=()=>{const r=pairs(yes);if(!r.length)return say("Nothing approved yet. Tap Wedding, Rock Bar or Solo Acoustic on a song first.");save("Song_Mechanic_My_Approved_New_Songs_Soundiiz.csv",[HEAD,...r]);say(r.length+" approved songs saved.")};
 $("dlVenues").onclick=()=>{const f=VEN.map(([k,,n])=>[n,pairs(s=>mine(s).includes(k))]).filter(x=>x[1].length);if(!f.length)return say("Nothing approved yet. Tap Wedding, Rock Bar or Solo Acoustic on a song first.");
   f.forEach(([n,r],i)=>setTimeout(()=>save("Song_Mechanic_My_"+n.replace(" ","_")+"_New_Songs_Soundiiz.csv",[HEAD,...r]),i*500));say("Saved "+f.map(([n,r])=>n+" "+r.length).join(", ")+". If the browser asks, allow more than one download.")};
-$("dlVotes").onclick=()=>{const r=D.filter(s=>mine(s).length);if(!r.length)return say("No rulings yet.");save("Song_Mechanic_My_New_Song_Rulings.csv",[["id","title","artist","decision","yes_Wedding","yes_Rock_Bar","yes_Solo_Acoustic"],...r.map(s=>{const v=mine(s);return[s.id,s.t,s.a,yes(s)?"Yes":v[0],...VEN.map(x=>+v.includes(x[0]))]})]);say(r.length+" rulings saved.")};
+const RULINGS="Song_Mechanic_My_New_Song_Rulings.csv";
+const rulings=()=>[["id","title","artist","decision","yes_Wedding","yes_Rock_Bar","yes_Solo_Acoustic"],...D.filter(s=>mine(s).length).map(s=>{const v=mine(s);return[s.id,s.t,s.a,yes(s)?"Yes":v[0],...VEN.map(x=>+v.includes(x[0]))]})];
+$("dlVotes").onclick=()=>{const r=rulings(),n=r.length-1;if(!n)return say("No rulings yet.");save(RULINGS,r);say(n+" rulings saved.")};
+
+/* The bar on top: three ways to send the same CSV back. It only reads the votes, and it only says "copied" or "shared" when that happened. */
+function ret(t,ok){$("returnStatus").textContent=t;$("returnStatus").className=ok?"ok":""}
+function staleReturn(){if($("returnStatus").textContent)ret("Rankings changed. Copy, share or download again to send the newest ones.")}
+const many=n=>n+(n===1?" ranking":" rankings");
+const sendBack=f=>()=>{const r=rulings(),n=r.length-1;if(!n)return ret("Vote Yes / Maybe / No on at least 1 song first");return f(r,n)};
+async function copyText(t){
+  if(navigator.clipboard&&navigator.clipboard.writeText)try{await navigator.clipboard.writeText(t);return true}catch(e){}
+  const was=document.activeElement,a=el("textarea");a.value=t;a.style.cssText="position:fixed;top:0;left:0;opacity:0;font-size:16px";document.body.append(a);
+  let ok=false;try{a.focus({preventScroll:true});a.select();a.setSelectionRange(0,t.length);ok=document.execCommand("copy")}catch(e){}
+  a.remove();if(was&&was.focus)was.focus({preventScroll:true});return ok}
+$("copyRulingsBtn").onclick=sendBack(async(r,n)=>await copyText(csvText(r))?ret("Copied "+many(n)+" to clipboard — paste right into chat, iMessage, or email!",true):ret("This browser blocked the copy. Use Share or Download instead."));
+$("topAllCsvBtn").onclick=sendBack((r,n)=>{save(RULINGS,r);ret("Downloaded "+many(n)+" as "+RULINGS,true)});
+$("shareRulingsBtn").onclick=sendBack(async(r,n)=>{const text=csvText(r);
+  try{let file=null;try{file=new File([text],RULINGS,{type:"text/csv"})}catch(e){}
+    if(navigator.share&&file&&navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
+    else if(navigator.share)await navigator.share({title:"My Song Mechanic rankings",text});
+    else{save(RULINGS,r);return ret("No share menu in this browser, so "+many(n)+" downloaded as "+RULINGS,true)}
+    ret("Shared "+many(n)+".",true)}
+  catch(e){if(e&&e.name==="AbortError")return ret("Share closed. Nothing was sent.");if(e&&e.name==="InvalidStateError")return;
+    save(RULINGS,r);ret("Sharing did not work here, so "+many(n)+" downloaded as "+RULINGS,true)}});
 show(0);setPlaying(false);paintFilters();paintList();
 </script></body></html>
