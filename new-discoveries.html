@@ -51,13 +51,33 @@ const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;
 const VEN=[["W","💍","Wedding"],["R","🎸","Rock Bar"],["S","🪕","Solo Acoustic"]],SEATS=["Gemini","Claude","Codex"];
 let cur=-1,isPlaying=false,shuffle=false,filter="all",past=[],heard=new Set(),errs=0,timer=0,run=0;
 
-/* His rulings live in memory. Storage is only a copy: it is read once, here, and nothing that goes wrong with it can take a ruling away. */
+/* His rulings live in memory, each with the time it was made (revs). Storage is a copy all tabs share: song by song the newest ruling wins, and nothing that goes wrong with storage can take a ruling away. */
 function warn(t){$("warn").textContent=t;$("warn").hidden=!t}
-function readVotes(raw){const v=JSON.parse(raw);return v&&v.votes&&typeof v.votes==="object"&&!Array.isArray(v.votes)?v.votes:{}}
-function loadVotesOnce(){try{return readVotes(localStorage.getItem(KEY))}catch(e){warn("This browser cannot read saved rulings. New ones are kept while this page stays open: download them before you close it.");return {}}}
-const votes=loadVotesOnce(),touched=new Set();
-function saveVotes(){try{localStorage.setItem(KEY,JSON.stringify({version:1,votes}));warn("")}catch(e){warn("This browser is not saving your rulings. All of them are safe while this page stays open: download them before you close it.")}}
-const mine=s=>Array.isArray(votes[s.id])?votes[s.id]:[],say=t=>{$("msg").textContent=t};
+const VOTES=["Maybe","No","W","R","S"],isYes=x=>x==="Yes"||x==="W"||x==="R"||x==="S";
+/* Only the page's own words, and only one of Yes, Maybe and No. Anything else is no ruling at all. */
+function cleanVote(a){const v=Array.isArray(a)?VOTES.filter(x=>a.includes(x)):[];return v.includes("Maybe")+v.includes("No")+v.some(isYes)>1?[]:v}
+const votes=Object.create(null),revs=Object.create(null);let lastRev=0;
+/* Takes in what storage holds, song by song, and says whether a ruling changed. A song it does not name, names in broken words, or ruled earlier than here stays as it is. A time without a ruling = the ruling was taken back. */
+function takeIn(raw){
+  const got=JSON.parse(raw),obj=x=>!!x&&typeof x==="object"&&!Array.isArray(x);if(!obj(got)||!obj(got.votes))return false;
+  const times=obj(got.revs)?got.revs:{};let changed=false;
+  for(const id of new Set([...Object.keys(got.votes),...Object.keys(times)])){
+    const n=times[id],rev=Number.isSafeInteger(n)&&n>0&&n<=8.64e15?n:0,named=got.votes[id]!==undefined,v=cleanVote(got.votes[id]);
+    lastRev=Math.max(lastRev,rev);
+    if(named?!v.length:!rev)continue;
+    if(rev<(revs[id]||0))continue;
+    if(String(v)!==String(votes[id]||[]))changed=true;
+    if(v.length)votes[id]=v;else delete votes[id];
+    if(rev)revs[id]=rev;
+  }
+  return changed}
+try{takeIn(localStorage.getItem(KEY))}catch(e){warn("This browser cannot read saved rulings. New ones are kept while this page stays open: download them before you close it.")}
+/* Other tabs' newer rulings come in first; then this one goes on top, later than every ruling seen so far. */
+function saveVote(id,v){
+  try{takeIn(localStorage.getItem(KEY))}catch(e){}
+  lastRev=revs[id]=Math.max(Date.now(),lastRev+1);if(v.length)votes[id]=v;else delete votes[id];
+  try{localStorage.setItem(KEY,JSON.stringify({version:2,votes,revs}));warn("")}catch(e){warn("This browser is not saving your rulings. All of them are safe while this page stays open: download them before you close it.")}}
+const mine=s=>votes[s.id]||[],say=t=>{$("msg").textContent=t};
 const FILTERS=[["all","All",()=>true],["three","3/3 Unanimous",s=>s.y===3],["multi","Multi-Venue Crossover",s=>s.v.length>1],["R","Rock Bar",s=>s.v.includes("R")],["S","Solo Acoustic",s=>s.v.includes("S")],["W","Wedding",s=>s.v.includes("W")],["unvoted","Unvoted",s=>!mine(s).length]];
 const queue=()=>{const f=FILTERS.find(x=>x[0]===filter)[2];return D.map((s,i)=>i).filter(i=>f(D[i]))};
 
@@ -101,17 +121,16 @@ if("mediaSession" in navigator)for(const [k,f] of [["play",start],["pause",stop]
 
 document.querySelectorAll("#votes button").forEach(b=>b.onclick=()=>{const s=D[cur],cid=s.id,k=b.dataset.v;let v=mine(s);
   if(v.includes(k))v=v.filter(x=>x!==k);else if(k==="Maybe"||k==="No")v=[k];else v=[...v.filter(x=>x!=="Maybe"&&x!=="No"),k];
-  if(v.length)votes[cid]=v;else delete votes[cid];
-  touched.add(cid);staleReturn();saveVotes();paintVotes();paintFilters();paintList()});          // the song stays up top, still playing, while its card leaves the Unvoted list
-/* Another tab ruled: take its rulings, never over one made here, and never an empty or broken store. */
-addEventListener("storage",e=>{if(e.key!==KEY||!e.newValue)return;let v;try{v=readVotes(e.newValue)}catch(x){return}
-  for(const id of new Set([...Object.keys(votes),...Object.keys(v)]))if(!touched.has(id)){if(v[id])votes[id]=v[id];else delete votes[id]}
-  paintVotes();paintFilters();paintList()});
+  saveVote(cid,v);staleReturn();paintVotes();paintFilters();paintList()});          // the song stays up top, still playing, while its card leaves the Unvoted list
+/* Another tab ruled: its newer rulings come in, and a green "Copied" no longer holds. An empty or broken store changes nothing. */
+addEventListener("storage",e=>{if(e.key!==KEY||!e.newValue)return;let changed;try{changed=takeIn(e.newValue)}catch(x){return}
+  if(!changed)return;paintVotes();paintFilters();paintList();
+  if($("returnStatus").className==="ok")ret("Rankings changed in another tab — copy, share, or download again.")});
 
 const q=x=>/[",\r\n]/.test(x=String(x))?'"'+x.replace(/"/g,'""')+'"':x;
 const csvText=rows=>rows.map(r=>r.map(q).join(",")+"\r\n").join("");
 function save(name,rows){const a=el("a");a.href=URL.createObjectURL(new Blob([csvText(rows)],{type:"text/csv;charset=utf-8"}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),20000)}
-const HEAD=["title","artist"],pairs=f=>D.filter(f).map(s=>[s.t,s.a]),yes=s=>mine(s).some(v=>v!=="Maybe"&&v!=="No");
+const HEAD=["title","artist"],pairs=f=>D.filter(f).map(s=>[s.t,s.a]),yes=s=>mine(s).some(isYes);
 $("dlMine").onclick=()=>{const r=pairs(yes);if(!r.length)return say("Nothing approved yet. Tap Wedding, Rock Bar or Solo Acoustic on a song first.");save("Song_Mechanic_My_Approved_New_Songs_Soundiiz.csv",[HEAD,...r]);say(r.length+" approved songs saved.")};
 $("dlVenues").onclick=()=>{const f=VEN.map(([k,,n])=>[n,pairs(s=>mine(s).includes(k))]).filter(x=>x[1].length);if(!f.length)return say("Nothing approved yet. Tap Wedding, Rock Bar or Solo Acoustic on a song first.");
   f.forEach(([n,r],i)=>setTimeout(()=>save("Song_Mechanic_My_"+n.replace(" ","_")+"_New_Songs_Soundiiz.csv",[HEAD,...r]),i*500));say("Saved "+f.map(([n,r])=>n+" "+r.length).join(", ")+". If the browser asks, allow more than one download.")};
