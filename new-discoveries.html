@@ -55,8 +55,8 @@ let cur=-1,isPlaying=false,shuffle=false,filter="all",past=[],heard=new Set(),er
 function warn(t){$("warn").textContent=t;$("warn").hidden=!t}
 const VOTES=["Maybe","No","W","R","S"],isYes=x=>x==="Yes"||x==="W"||x==="R"||x==="S";
 /* Only the page's own words, and only one of Yes, Maybe and No. Anything else is no ruling at all. */
-function cleanVote(a){const v=Array.isArray(a)?VOTES.filter(x=>a.includes(x)):[];return v.includes("Maybe")+v.includes("No")+v.some(isYes)>1?[]:v}
-const votes=Object.create(null),revs=Object.create(null);let lastRev=0;
+function cleanVote(a){if(!Array.isArray(a)||!a.length||a.some(x=>!VOTES.includes(x)))return[];const v=VOTES.filter(x=>a.includes(x));return v.includes("Maybe")+v.includes("No")+v.some(isYes)>1?[]:v}
+const votes=Object.create(null),revs=Object.create(null);let lastRev=0,voteGen=0;
 /* Takes in what storage holds, song by song, and says whether a ruling changed. A song it does not name, names in broken words, or ruled earlier than here stays as it is. A time without a ruling = the ruling was taken back. */
 function takeIn(raw){
   const got=JSON.parse(raw),obj=x=>!!x&&typeof x==="object"&&!Array.isArray(x);if(!obj(got)||!obj(got.votes))return false;
@@ -70,12 +70,13 @@ function takeIn(raw){
     if(v.length)votes[id]=v;else delete votes[id];
     if(rev)revs[id]=rev;
   }
+  if(changed)voteGen++;
   return changed}
 try{takeIn(localStorage.getItem(KEY))}catch(e){warn("This browser cannot read saved rulings. New ones are kept while this page stays open: download them before you close it.")}
 /* Other tabs' newer rulings come in first; then this one goes on top, later than every ruling seen so far. */
 function saveVote(id,v){
   try{takeIn(localStorage.getItem(KEY))}catch(e){}
-  lastRev=revs[id]=Math.max(Date.now(),lastRev+1);if(v.length)votes[id]=v;else delete votes[id];
+  lastRev=revs[id]=Math.max(Date.now(),lastRev+1);voteGen++;if(v.length)votes[id]=v;else delete votes[id];
   try{localStorage.setItem(KEY,JSON.stringify({version:2,votes,revs}));warn("")}catch(e){warn("This browser is not saving your rulings. All of them are safe while this page stays open: download them before you close it.")}}
 const mine=s=>votes[s.id]||[],say=t=>{$("msg").textContent=t};
 const FILTERS=[["all","All",()=>true],["three","3/3 Unanimous",s=>s.y===3],["multi","Multi-Venue Crossover",s=>s.v.length>1],["R","Rock Bar",s=>s.v.includes("R")],["S","Solo Acoustic",s=>s.v.includes("S")],["W","Wedding",s=>s.v.includes("W")],["unvoted","Unvoted",s=>!mine(s).length]];
@@ -119,7 +120,7 @@ $("play").onclick=()=>isPlaying?stop():start();$("next").onclick=next;$("prev").
 $("shuffle").onclick=()=>{shuffle=!shuffle;$("shuffle").setAttribute("aria-pressed",shuffle);$("shuffle").textContent="🔀 Shuffle Auto-Advance: "+(shuffle?"on":"off")};
 if("mediaSession" in navigator)for(const [k,f] of [["play",start],["pause",stop],["nexttrack",next],["previoustrack",prev]])try{navigator.mediaSession.setActionHandler(k,f)}catch(e){}
 
-document.querySelectorAll("#votes button").forEach(b=>b.onclick=()=>{const s=D[cur],cid=s.id,k=b.dataset.v;let v=mine(s);
+document.querySelectorAll("#votes button").forEach(b=>b.onclick=()=>{try{takeIn(localStorage.getItem(KEY))}catch(e){}const s=D[cur],cid=s.id,k=b.dataset.v;let v=mine(s);
   if(v.includes(k))v=v.filter(x=>x!==k);else if(k==="Maybe"||k==="No")v=[k];else v=[...v.filter(x=>x!=="Maybe"&&x!=="No"),k];
   saveVote(cid,v);staleReturn();paintVotes();paintFilters();paintList()});          // the song stays up top, still playing, while its card leaves the Unvoted list
 /* Another tab ruled: its newer rulings come in, and a green "Copied" no longer holds. An empty or broken store changes nothing. */
@@ -142,21 +143,22 @@ $("dlVotes").onclick=()=>{const r=rulings(),n=r.length-1;if(!n)return say("No ru
 function ret(t,ok){$("returnStatus").textContent=t;$("returnStatus").className=ok?"ok":""}
 function staleReturn(){if($("returnStatus").textContent)ret("Rankings changed. Copy, share or download again to send the newest ones.")}
 const many=n=>n+(n===1?" ranking":" rankings");
-const sendBack=f=>()=>{const r=rulings(),n=r.length-1;if(!n)return ret("Vote Yes / Maybe / No on at least 1 song first");return f(r,n)};
+const sendBack=f=>()=>{const r=rulings(),n=r.length-1;if(!n)return ret("Vote Yes / Maybe / No on at least 1 song first");return f(r,n,voteGen)};
 async function copyText(t){
   if(navigator.clipboard&&navigator.clipboard.writeText)try{await navigator.clipboard.writeText(t);return true}catch(e){}
   const was=document.activeElement,a=el("textarea");a.value=t;a.style.cssText="position:fixed;top:0;left:0;opacity:0;font-size:16px";document.body.append(a);
   let ok=false;try{a.focus({preventScroll:true});a.select();a.setSelectionRange(0,t.length);ok=document.execCommand("copy")}catch(e){}
   a.remove();if(was&&was.focus)was.focus({preventScroll:true});return ok}
-$("copyRulingsBtn").onclick=sendBack(async(r,n)=>await copyText(csvText(r))?ret("Copied "+many(n)+" to clipboard — paste right into chat, iMessage, or email!",true):ret("This browser blocked the copy. Use Share or Download instead."));
+$("copyRulingsBtn").onclick=sendBack(async(r,n,g)=>{const ok=await copyText(csvText(r));if(voteGen!==g)return ret("Rankings changed in another tab — copy, share, or download again.");return ok?ret("Copied "+many(n)+" to clipboard — paste right into chat, iMessage, or email!",true):ret("This browser blocked the copy. Use Share or Download instead.")});
 $("topAllCsvBtn").onclick=sendBack((r,n)=>{save(RULINGS,r);ret("Downloaded "+many(n)+" as "+RULINGS,true)});
-$("shareRulingsBtn").onclick=sendBack(async(r,n)=>{const text=csvText(r);
+$("shareRulingsBtn").onclick=sendBack(async(r,n,g)=>{const text=csvText(r);
   try{let file=null;try{file=new File([text],RULINGS,{type:"text/csv"})}catch(e){}
     if(navigator.share&&file&&navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
     else if(navigator.share)await navigator.share({title:"My Song Mechanic rankings",text});
     else{save(RULINGS,r);return ret("No share menu in this browser, so "+many(n)+" downloaded as "+RULINGS,true)}
+    if(voteGen!==g)return ret("Rankings changed in another tab — copy, share, or download again.");
     ret("Shared "+many(n)+".",true)}
   catch(e){if(e&&e.name==="AbortError")return ret("Share closed. Nothing was sent.");if(e&&e.name==="InvalidStateError")return;
-    save(RULINGS,r);ret("Sharing did not work here, so "+many(n)+" downloaded as "+RULINGS,true)}});
+    save(RULINGS,r);if(voteGen!==g)return ret("Rankings changed in another tab — copy, share, or download again.");ret("Sharing did not work here, so "+many(n)+" downloaded as "+RULINGS,true)}});
 show(0);setPlaying(false);paintFilters();paintList();
 </script></body></html>
