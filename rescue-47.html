@@ -76,10 +76,20 @@ function takeIn(raw){
   return changed}
 try{takeIn(localStorage.getItem(KEY))}catch(e){warn("This browser cannot read saved rulings. New ones are kept while this page stays open: download them before you close it.")}
 /* Other tabs' newer rulings come in first; then this one goes on top, later than every ruling seen so far. */
+const READ_WARN="This browser cannot read saved rulings. New ones are kept while this page stays open: download them before you close it.";
+function hasOurRevs(raw){
+  try{const got=JSON.parse(raw),o=x=>!!x&&typeof x==="object"&&!Array.isArray(x);if(!o(got)||!o(got.votes)||!o(got.revs))return false;
+    return Object.keys(revs).every(id=>got.revs[id]>revs[id]||got.revs[id]===revs[id]&&String(cleanVote(got.votes[id]))>=String(votes[id]||[]))}catch(e){return false}}
+function flush(){
+  let raw=null;try{raw=localStorage.getItem(KEY)}catch(e){warn(READ_WARN);return false}
+  if(raw!==null)try{takeIn(raw)}catch(e){}
+  if(raw!==null&&hasOurRevs(raw)){warn("");return true}
+  try{localStorage.setItem(KEY,JSON.stringify({version:2,votes,revs}));warn("");return true}catch(e){warn("This browser is not saving your rulings. All of them are safe while this page stays open: download them before you close it.");return false}}
 function saveVote(id,v){
-  try{takeIn(localStorage.getItem(KEY))}catch(e){}
+  let readOk=true,raw=null;try{raw=localStorage.getItem(KEY)}catch(e){readOk=false}
+  if(readOk&&raw!==null)try{takeIn(raw)}catch(e){}
   lastRev=revs[id]=Math.max(Date.now(),lastRev+1);voteGen++;if(v.length)votes[id]=v;else delete votes[id];
-  try{localStorage.setItem(KEY,JSON.stringify({version:2,votes,revs}));warn("")}catch(e){warn("This browser is not saving your rulings. All of them are safe while this page stays open: download them before you close it.")}}
+  if(readOk)flush();else warn(READ_WARN)}
 const mine=s=>votes[s.id]||[],say=t=>{$("msg").textContent=t};
 const FILTERS=[["all","All",()=>true],["three","3/3 Unanimous",s=>s.y===3],["multi","Multi-Venue Crossover",s=>s.v.length>1],["R","Rock Bar",s=>s.v.includes("R")],["S","Solo Acoustic",s=>s.v.includes("S")],["W","Wedding",s=>s.v.includes("W")],["unvoted","Unvoted",s=>!mine(s).length]];
 const queue=()=>{const f=FILTERS.find(x=>x[0]===filter)[2];return D.map((s,i)=>i).filter(i=>f(D[i]))};
@@ -127,7 +137,8 @@ document.querySelectorAll("#votes button").forEach(b=>b.onclick=()=>{try{takeIn(
   if(v.includes(k))v=v.filter(x=>x!==k);else if(k==="Maybe"||k==="No")v=[k];else v=[...v.filter(x=>x!=="Maybe"&&x!=="No"),k];
   saveVote(cid,v);staleReturn();paintVotes();paintFilters();paintList();say(v.length===1&&v[0]==="Yes"?"Yes saved. Tap a venue too if you know where it fits.":"")});          // the song stays up top, still playing, while its card leaves the Unvoted list
 /* Another tab ruled: its newer rulings come in, and a green "Copied" no longer holds. An empty or broken store changes nothing. */
-addEventListener("storage",e=>{if(e.key!==KEY||!e.newValue)return;let changed;try{changed=takeIn(e.newValue)}catch(x){return}
+addEventListener("storage",e=>{if(e.key!==KEY||!e.newValue)return;let changed=false;try{changed=takeIn(e.newValue)}catch(x){return}
+  if(Object.keys(revs).length&&!hasOurRevs(e.newValue))flush();
   if(!changed)return;paintVotes();paintFilters();paintList();
   if($("returnStatus").className==="ok")ret("Rankings changed in another tab — copy, share, or download again.")});
 
