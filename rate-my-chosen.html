@@ -88,14 +88,26 @@ function takeIn(raw){
     got[id]=e;revs[id]=n}
   if(changed)voteGen++;
   return changed}
-function pull(){try{return takeIn(localStorage.getItem(KEY))}catch(e){return false}}
-try{localStorage.getItem(KEY)}catch(e){warn("This browser cannot read saved ratings. New ones are kept while this page stays open: download them before you close it.")}
+const READ_WARN="This browser cannot read saved ratings. New ones are kept while this page stays open: download them before you close it.";
+function pull(){let raw;try{raw=localStorage.getItem(KEY)}catch(e){return false}try{return raw!==null&&takeIn(raw)}catch(e){return false}}
+function hasOurRevs(raw){
+  try{const box=JSON.parse(raw);if(!obj(box)||!obj(box.revs)||!obj(box.songs))return false;
+    return Object.keys(revs).every(id=>box.revs[id]>revs[id]||box.revs[id]===revs[id]&&JSON.stringify(cleanEntry(box.songs[id]))>=JSON.stringify(got[id]))}catch(e){return false}}
+function flush(){
+  let raw=null;try{raw=localStorage.getItem(KEY)}catch(e){warn(READ_WARN);return false}
+  if(raw!==null)try{takeIn(raw)}catch(e){}
+  if(raw!==null&&hasOurRevs(raw)){warn("");return true}
+  try{localStorage.setItem(KEY,JSON.stringify({version:1,songs:got,revs}));warn("")}catch(e){warn("This browser is not saving your ratings. All of them are safe while this page stays open: download them before you close it.");return false}
+  return true}
+try{localStorage.getItem(KEY)}catch(e){warn(READ_WARN)}
 pull();
 /* Every rating and venue change goes through here. Other tabs' newer changes come in first; then this one goes on top, later than every change seen so far. */
 function edit(i,change){
-  pull();const id=D[i].id;got[id]=change(mine(D[i]));
+  let readOk=true,raw=null;try{raw=localStorage.getItem(KEY)}catch(e){readOk=false}
+  if(readOk&&raw!==null)try{takeIn(raw)}catch(e){}
+  const id=D[i].id;got[id]=change(mine(D[i]));
   revs[id]=lastRev=Math.max(Date.now(),lastRev+1);voteGen++;
-  try{localStorage.setItem(KEY,JSON.stringify({version:1,songs:got,revs}));warn("")}catch(e){warn("This browser is not saving your ratings. All of them are safe while this page stays open: download them before you close it.")}
+  if(readOk)flush();else warn(READ_WARN);
   stale("Ratings changed. Copy, share or download again to send the newest ones.");paint()}
 /* A tap means what the button showed: lit = take it off, dark = put it on. So a tab that was behind never does the opposite of what he saw. */
 const lit=b=>b.getAttribute("aria-pressed")==="true";
@@ -174,7 +186,7 @@ $("list").onclick=e=>{const b=e.target.closest("button");if(!b)return;const i=Nu
 /* Another tab changed something: it comes in here too, and a green "Copied" no longer holds. An empty or broken store changes nothing. */
 const OTHER="Ratings changed in another tab — copy, share, or download again.";let why="";
 function stale(t){why=t;const s=$("returnStatus");if(s.className==="ok"||s.textContent&&t!==OTHER)ret(t);final("")}
-addEventListener("storage",e=>{if(e.key!==KEY||!e.newValue)return;let changed;try{changed=takeIn(e.newValue)}catch(x){return}if(changed){stale(OTHER);paint()}});
+addEventListener("storage",e=>{if(e.key!==KEY||!e.newValue)return;let changed=false;try{changed=takeIn(e.newValue)}catch(x){return}if(Object.keys(revs).length&&!hasOurRevs(e.newValue))flush();if(changed){stale(OTHER);paint()}});
 function catchUp(){if(pull()){stale(OTHER);paint()}}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)catchUp()});addEventListener("pageshow",catchUp);
 
